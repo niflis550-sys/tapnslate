@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dokun &amp; Çevir</title>
+<meta name="theme-color" content="#8a3b12">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#f4f1ea;--fg:#1c1b19;--card:#fffdf8;--line:#d9d4c8;--accent:#8a3b12;--muted:#6b665c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1b1a18;--fg:#ece8df;--card:#262522;--line:#3a3834;--accent:#e0925f;--muted:#a39d90}}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--card);z-index:10}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:9;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:14px}
+.btn{display:inline-block;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 16px;font:600 15px system-ui,sans-serif;cursor:pointer}
+.btn2{background:none;color:var(--accent);border:1px solid var(--accent);border-radius:10px;padding:10px 16px;font:600 15px system-ui,sans-serif;cursor:pointer}
+.ico{background:none;border:0;color:var(--muted);font-size:22px;padding:4px 6px;cursor:pointer}
+#file{display:none}
+#empty{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;padding:18vh 24px 0;color:var(--muted)}
+#empty h1{margin:0;font-size:22px;color:var(--fg)}
+#empty p{margin:0;max-width:32ch}
+#pages{padding-bottom:50vh;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.page{position:relative;background:#fff;margin:0 auto 6px;overflow:hidden}
+.page canvas{display:block}
+.hl{position:absolute;inset:0;pointer-events:none}
+.hl div{position:absolute;background:rgba(255,176,0,.42);border-radius:3px}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--line);border-radius:18px 18px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.18);padding:14px 16px calc(16px + env(safe-area-inset-bottom,0px));max-height:50vh;overflow:auto}
+#sheet[hidden],#set[hidden]{display:none}
+#top{display:flex;gap:10px;align-items:flex-start}
+#src{flex:1;font-weight:600;color:var(--accent);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#x{background:none;border:0;color:var(--muted);font-size:26px;line-height:1;padding:0 4px;cursor:pointer}
+#out{margin-top:8px;white-space:pre-wrap;font-size:18px}
+#set{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
+.card{background:var(--card);width:100%;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;max-height:88vh;overflow:auto}
+.card h2{margin:0 0 4px;font-size:19px}
+.card label{font-weight:600;font-size:14px}
+.card input,.card select{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+.card a{color:var(--accent);font-size:14px}
+.card p{margin:0;color:var(--muted);font-size:14px;min-height:1.4em}
+.row{display:flex;gap:10px}
+</style>
+</head>
+<body>
+<header>
+  <label class="btn" for="file">PDF aç</label>
+  <input id="file" type="file" accept="application/pdf">
+  <span id="name">Henüz dosya yok</span>
+  <button class="ico" id="gear" aria-label="Ayarlar">⚙</button>
+</header>
+<div id="empty">
+  <h1>Dokun &amp; Çevir</h1>
+  <p id="msg">Bir İngilizce PDF seç. Kelimeye dokun; cümle için basılı tutup sürükle.</p>
+</div>
+<div id="pages"></div>
+<div id="sheet" hidden>
+  <div id="top"><div id="src"></div><button id="x" aria-label="Kapat">×</button></div>
+  <div id="out"></div>
+</div>
+<div id="set" hidden>
+  <div class="card">
+    <h2>Ayarlar</h2>
+    <label for="key">Gemini API anahtarı</label>
+    <input id="key" type="password" autocomplete="off" placeholder="AIza…">
+    <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Ücretsiz anahtar al (Google AI Studio)</a>
+    <label for="model">Model</label>
+    <select id="model"></select>
+    <button class="btn2" id="load">Modelleri getir</button>
+    <p id="st"></p>
+    <div class="row"><button class="btn" id="save">Kaydet</button><button class="btn2" id="close2">Kapat</button></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
+<script>
+const $ = s => document.querySelector(s);
+const pagesEl = $("#pages"), sheet = $("#sheet"), out = $("#out"), srcEl = $("#src");
+const PDF_W = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const LS = { get: k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+let pdf = null, io = null, painted = null, suppress = 0, workerReady = null;
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+
+/* ---------- Ayarlar ---------- */
+const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+function fill(list, sel) {
+  const s = $("#model");
+  s.textContent = "";
+  list.forEach(n => { const o = document.createElement("option"); o.value = o.textContent = n; s.appendChild(o); });
+  s.value = list.includes(sel) ? sel : list[0];
+}
+const st = t => { $("#st").textContent = t; };
+function openSettings() {
+  $("#key").value = LS.get("gk");
+  fill([LS.get("gm") || DEFAULT_MODEL], LS.get("gm") || DEFAULT_MODEL);
+  st(""); $("#set").hidden = false;
+}
+$("#gear").onclick = openSettings;
+$("#close2").onclick = () => { $("#set").hidden = true; };
+$("#save").onclick = () => {
+  LS.set("gk", $("#key").value.trim());
+  LS.set("gm", $("#model").value);
+  $("#set").hidden = true;
+};
+const ver = n => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+const rank = (a, b) => (/lite/.test(b) - /lite/.test(a)) || (/preview|exp/.test(a) - /preview|exp/.test(b)) || (ver(b) - ver(a)) || a.localeCompare(b);
+$("#load").onclick = async () => {
+  const k = $("#key").value.trim();
+  if (!k) { st("Önce anahtarı gir."); return; }
+  st("Getiriliyor…");
+  try {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=" + encodeURIComponent(k));
+    const d = await r.json();
+    if (!r.ok) throw new Error((d.error && d.error.message) || r.status);
+    const ns = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+      .map(m => m.name.replace(/^models\//, "")).filter(n => /^gemini/.test(n) && !/image|tts|live|audio|embed|robot|computer|nano|banana|veo|imagen/.test(n)).sort(rank);
+    if (!ns.length) throw new Error("uygun model bulunamadı");
+    fill(ns, LS.get("gm"));
+    st(ns.length + " model bulundu. Flash-Lite genelde daha yüksek ücretsiz limit verir, Flash biraz daha kalitelidir.");
+  } catch (e) { st("Alınamadı: " + (e.message || e)); }
+};
+
+/* ---------- PDF ---------- */
+function initWorker() {
+  return workerReady || (workerReady = fetch(PDF_W).then(r => r.blob()).then(b => { pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(b); })
+    .catch(() => { pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_W; }));
+}
+$("#file").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $("#msg").textContent = "Açılıyor…";
+  $("#empty").hidden = false;
+  try {
+    await initWorker();
+    pdf = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise;
+    $("#empty").hidden = true;
+    $("#name").textContent = f.name;
+    closeSheet();
+    await build();
+  } catch (err) { $("#msg").textContent = "PDF açılamadı. Başka bir dosya dene."; }
+});
+async function build() {
+  pagesEl.textContent = "";
+  if (io) io.disconnect();
+  const w = pagesEl.clientWidth;
+  const v1 = (await pdf.getPage(1)).getViewport({ scale: 1 });
+  const scale = w / v1.width;
+  io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { io.unobserve(en.target); render(en.target); } }), { rootMargin: "900px 0px" });
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const d = document.createElement("div");
+    d.className = "page";
+    d.style.width = w + "px"; d.style.height = v1.height * scale + "px";
+    d._n = n; d._s = scale;
+    pagesEl.appendChild(d); io.observe(d);
+  }
+}
+async function render(div) {
+  const p = await pdf.getPage(div._n);
+  const vp = p.getViewport({ scale: div._s });
+  div.style.height = vp.height + "px";
+  const dpr = window.devicePixelRatio || 1;
+  const c = document.createElement("canvas");
+  c.width = Math.floor(vp.width * dpr); c.height = Math.floor(vp.height * dpr);
+  c.style.width = vp.width + "px"; c.style.height = vp.height + "px";
+  div.appendChild(c);
+  await p.render({ canvasContext: c.getContext("2d"), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
+  const hl = document.createElement("div");
+  hl.className = "hl"; div.appendChild(hl); div._hl = hl;
+  buildWords(div, await p.getTextContent(), vp);
+}
+const mctx = document.createElement("canvas").getContext("2d");
+mctx.font = "100px sans-serif";
+function buildWords(div, tc, vp) {
+  const words = [];
+  for (const it of tc.items) {
+    const s = it.str;
+    if (!s || !s.trim()) continue;
+    const tx = pdfjsLib.Util.transform(vp.transform, it.transform);
+    if (Math.abs(tx[1]) > Math.abs(tx[0]) * 0.3) continue;
+    const fh = Math.hypot(tx[2], tx[3]) || it.height * vp.scale;
+    const total = it.width * vp.scale, full = mctx.measureText(s).width;
+    if (!(total > 0) || !(full > 0)) continue;
+    const re = /\S+/g;
+    let m;
+    while ((m = re.exec(s))) {
+      const pre = mctx.measureText(s.slice(0, m.index)).width, ww = mctx.measureText(m[0]).width;
+      words.push({ t: m[0], l: tx[4] + pre / full * total, tp: tx[5] - fh * 0.85, w: Math.max(ww / full * total, 4), h: fh * 1.05 });
+    }
+  }
+  div._words = words;
+}
+const pageAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest ? el.closest(".page") : null; };
+function hit(div, cx, cy, tol) {
+  if (!div || !div._words) return null;
+  const r = div.getBoundingClientRect(), x = cx - r.left, y = cy - r.top;
+  let best = null, bd = Infinity;
+  div._words.forEach((w, i) => {
+    const dx = Math.max(w.l - x, 0, x - (w.l + w.w)), dy = Math.max(w.tp - y, 0, y - (w.tp + w.h));
+    const d = Math.hypot(dx, dy * 1.6) + Math.hypot(x - (w.l + w.w / 2), y - (w.tp + w.h / 2)) * 0.001;
+    if (d < bd) { bd = d; best = i; }
+  });
+  return bd <= tol ? best : null;
+}
+function addRect(hl, c) {
+  const d = document.createElement("div");
+  d.style.cssText = "left:" + (c.l - 1) + "px;top:" + c.tp + "px;width:" + (c.r - c.l + 2) + "px;height:" + c.h + "px";
+  hl.appendChild(d);
+}
+function paint(div, a, b) {
+  clearPaint(); painted = div;
+  const hl = div._hl;
+  if (!hl) return;
+  let cur = null;
+  for (let k = Math.min(a, b); k <= Math.max(a, b); k++) {
+    const w = div._words[k];
+    if (cur && Math.abs(w.tp - cur.tp) < cur.h * 0.6) { cur.r = Math.max(cur.r, w.l + w.w); cur.l = Math.min(cur.l, w.l); }
+    else { if (cur) addRect(hl, cur); cur = { l: w.l, tp: w.tp, h: w.h, r: w.l + w.w }; }
+  }
+  if (cur) addRect(hl, cur);
+}
+function clearPaint() { if (painted && painted._hl) painted._hl.textContent = ""; painted = null; }
+const ctxOf = (div, i, j) => div._words.slice(Math.max(0, i - 25), j + 26).map(w => w.t).join(" ");
+function reveal(div, j) {
+  const w = div._words[j], bottom = div.getBoundingClientRect().top + w.tp + w.h;
+  if (bottom > innerHeight * 0.5) window.scrollBy({ top: bottom - innerHeight * 0.3, behavior: "smooth" });
+}
+function closeSheet() { sheet.hidden = true; clearPaint(); }
+$("#x").addEventListener("click", closeSheet);
+
+pagesEl.addEventListener("click", e => {
+  if (Date.now() - suppress < 600) return;
+  const div = pageAt(e.clientX, e.clientY), i = hit(div, e.clientX, e.clientY, 20);
+  if (i == null) { if (!sheet.hidden) closeSheet(); return; }
+  const word = div._words[i].t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  if (!word) return;
+  paint(div, i, i); translate(word, ctxOf(div, i, i)); reveal(div, i);
+});
+let lp = null;
+const cancelLP = () => { if (lp) clearTimeout(lp.timer); lp = null; };
+pagesEl.addEventListener("contextmenu", e => e.preventDefault());
+pagesEl.addEventListener("touchstart", e => {
+  if (e.touches.length !== 1) { cancelLP(); return; }
+  const t = e.touches[0], div = pageAt(t.clientX, t.clientY);
+  if (!div || !div._words) return;
+  const me = lp = { x: t.clientX, y: t.clientY, div, active: false, anchor: 0, cur: 0 };
+  me.timer = setTimeout(() => {
+    const i = hit(div, me.x, me.y, 28);
+    if (i == null) { if (lp === me) lp = null; return; }
+    me.active = true; me.anchor = me.cur = i; paint(div, i, i);
+    if (navigator.vibrate) navigator.vibrate(15);
+  }, 380);
+}, { passive: true });
+pagesEl.addEventListener("touchmove", e => {
+  if (!lp) return;
+  const t = e.touches[0];
+  if (!lp.active) { if (Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) cancelLP(); return; }
+  e.preventDefault();
+  const i = hit(lp.div, t.clientX, t.clientY, 70);
+  if (i != null && i !== lp.cur) { lp.cur = i; paint(lp.div, lp.anchor, i); }
+  if (t.clientY > innerHeight - 70) window.scrollBy(0, 14); else if (t.clientY < 110) window.scrollBy(0, -14);
+}, { passive: false });
+pagesEl.addEventListener("touchend", e => {
+  if (!lp) return;
+  clearTimeout(lp.timer);
+  if (lp.active) {
+    e.preventDefault(); suppress = Date.now();
+    const a = lp.anchor, b = lp.cur, i = Math.min(a, b), j = Math.max(a, b);
+    paint(lp.div, a, b);
+    const txt = lp.div._words.slice(i, j + 1).map(w => w.t).join(" ");
+    translate(i === j ? (txt.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || txt) : txt, ctxOf(lp.div, i, j));
+    reveal(lp.div, j);
+  }
+  lp = null;
+}, { passive: false });
+pagesEl.addEventListener("touchcancel", cancelLP);
+
+/* ---------- Çeviri (Gemini) + önbellek ---------- */
+let TC = [];
+try { TC = JSON.parse(LS.get("tc") || "[]"); } catch (e) {}
+const tcGet = k => { const e = TC.find(x => x[0] === k); return e && e[1]; };
+function tcSet(k, v) {
+  TC = TC.filter(x => x[0] !== k); TC.push([k, v]);
+  if (TC.length > 400) TC.shift();
+  try { localStorage.setItem("tc", JSON.stringify(TC)); } catch (e) { TC = TC.slice(-100); }
+}
+const BAD = /[\u0370-\u03FF\u0400-\u052F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/u;
+const RULE = "\n\nÖNEMLİ: Yanıtı yalnızca Türkçe ve Latin alfabesiyle yaz. Kiril, Yunan, Çin, Arap gibi başka alfabelerden hiçbir harf kullanma. Türkçe karakterleri (ç, ğ, ı, ö, ş, ü) doğru yaz.";
+let noThink = false;
+async function gemini(prompt, signal) {
+  const key = LS.get("gk"), model = LS.get("gm") || DEFAULT_MODEL;
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(key);
+  const body = { contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 1024 } };
+  if (!noThink) body.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = (d.error && d.error.message) || "";
+    if (r.status === 400 && /think/i.test(msg) && !noThink) { noThink = true; return gemini(prompt, signal); }
+    throw { status: r.status, msg };
+  }
+  const c = d.candidates && d.candidates[0];
+  const t = c && c.content && c.content.parts ? c.content.parts.map(p => p.text || "").join("").trim() : "";
+  if (!t) throw { status: 0, msg: "empty" };
+  return t;
+}
+function errText(e) {
+  if (e && e.status === 429) return "Ücretsiz limit doldu (dakikalık ya da günlük). Biraz bekle. Günlük limit Pasifik saatiyle gece yarısı sıfırlanır.";
+  if (e && e.status === 400 && /key/i.test(e.msg)) return "API anahtarı geçersiz. Ayarlardan kontrol et.";
+  if (e && e.status === 403) return "Anahtar bu işlem için yetkili değil. Ayarlardan kontrol et.";
+  if (e && e.status === 404) return "Model bulunamadı. Ayarlardan “Modelleri getir” ile başka bir model seç.";
+  if (e && e.status === 0) return "Boş yanıt geldi. Tekrar dokun.";
+  return "Çeviri alınamadı. Bağlantını kontrol edip tekrar dokun.";
+}
+let ctl = null, lastKey = "";
+async function translate(text, ctx) {
+  const key = text + "|" + ctx;
+  if (key === lastKey && !sheet.hidden) return;
+  lastKey = key;
+  srcEl.textContent = text; sheet.hidden = false;
+  if (ctl) ctl.abort();
+  ctl = new AbortController();
+  const mine = ctl;
+  const hit0 = tcGet(key);
+  if (hit0) { out.textContent = hit0; return; }
+  if (!LS.get("gk")) { out.textContent = "Önce ayarlardan (⚙) Gemini API anahtarını gir."; return; }
+  if (navigator.onLine === false) { out.textContent = "İnternet yok. Bu çeviri daha önce kaydedilmemiş."; return; }
+  out.textContent = "Çevriliyor…";
+  const word = !/\s/.test(text);
+  const prompt = (word
+    ? "Sen İngilizce-Türkçe çeviri yapan titiz bir çevirmensin.\nÇevresindeki metin: \"" + ctx + "\"\nSeçilen kelime: \"" + text + "\"\n\nKelimenin BU BAĞLAMDAKİ Türkçe karşılığını ver. Biçim:\n1. satır: en uygun Türkçe karşılık\n2. satır: kelime türü ve bu bağlamdaki anlamın tek cümlelik kısa açıklaması\n3. satır (yalnızca gerçekten gerekliyse): başka yaygın anlamı\nBaşka hiçbir şey yazma."
+    : "Sen İngilizce-Türkçe çeviri yapan titiz bir çevirmensin.\nÇevresindeki metin (yalnızca bağlam için): \"" + ctx + "\"\nÇevrilecek metin: \"" + text + "\"\n\nSeçilen metni bağlamı gözeterek doğal, doğru ve anlam kaybı olmayan Türkçeye çevir. Yalnızca çeviriyi yaz.") + RULE;
+  try {
+    for (let k = 0; k < 3; k++) {
+      const res = await gemini(prompt, mine.signal);
+      if (mine !== ctl) return;
+      if (!(BAD.test(res) && !BAD.test(text))) { out.textContent = res; tcSet(key, res); return; }
+      out.textContent = "Düzeltiliyor…";
+    }
+    out.textContent = "Çeviride karakter hatası oluştu. Tekrar dokun.";
+  } catch (err) {
+    if (mine.signal.aborted || mine !== ctl) return;
+    out.textContent = errText(err);
+  }
+}
+</script>
+</body>
+</html>
