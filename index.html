@@ -106,7 +106,7 @@ const st = t => { $("#st").textContent = t; };
 function openSettings() {
   $("#key").value = LS.get("gk");
   fill([LS.get("gm") || DEFAULT_MODEL], LS.get("gm") || DEFAULT_MODEL);
-  st(""); $("#set").hidden = false;
+  st(""); $("#set").hidden = false; pinAll();
 }
 $("#gear").onclick = openSettings;
 $("#close2").onclick = () => { $("#set").hidden = true; };
@@ -347,16 +347,29 @@ function paint(div, a, b) {
 }
 function clearPaint() { if (painted && painted._hl) painted._hl.textContent = ""; painted = null; }
 const ctxOf = (div, i, j) => div._words.slice(Math.max(0, i - 25), j + 26).map(w => w.t).join(" ");
+const vv = window.visualViewport;
+const zs = () => (vv && vv.scale) || 1;
+// Yakınlaştırılmış ekranda sabit panelleri görünen alanın altında tutar
+function pin(el) {
+  if (!el || el.hidden) return;
+  const s = zs();
+  if (!vv || s < 1.02) { el.style.transform = ""; el.style.transformOrigin = ""; return; }
+  el.style.transformOrigin = "0 100%";
+  el.style.transform = "translate(" + vv.offsetLeft + "px," + (vv.offsetTop + vv.height - document.documentElement.clientHeight) + "px) scale(" + 1 / s + ")";
+}
+const pinAll = () => { pin(sheet); pin($("#set")); };
+if (vv) { vv.addEventListener("resize", pinAll); vv.addEventListener("scroll", pinAll); }
 function reveal(div, j) {
-  const w = div._words[j], bottom = div.getBoundingClientRect().top + w.tp + w.h;
-  if (bottom > innerHeight * 0.5) window.scrollBy({ top: bottom - innerHeight * 0.3, behavior: "smooth" });
+  const w = div._words[j], wy = div.getBoundingClientRect().top + w.tp + w.h;
+  const top = vv ? vv.offsetTop : 0, h = vv ? vv.height : innerHeight, frac = (wy - top) / h;
+  if (frac > 0.5) window.scrollBy({ top: (frac - 0.3) * h, behavior: "smooth" });
 }
 function closeSheet() { sheet.hidden = true; clearPaint(); }
 $("#x").addEventListener("click", closeSheet);
 
 pagesEl.addEventListener("click", e => {
   if (Date.now() - suppress < 600) return;
-  const div = pageAt(e.clientX, e.clientY), i = hit(div, e.clientX, e.clientY, 20);
+  const div = pageAt(e.clientX, e.clientY), i = hit(div, e.clientX, e.clientY, 10 / zs());
   if (i == null) { if (!sheet.hidden) closeSheet(); return; }
   const word = div._words[i].t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   if (!word) return;
@@ -371,7 +384,7 @@ pagesEl.addEventListener("touchstart", e => {
   if (!div || !div._words) return;
   const me = lp = { x: t.clientX, y: t.clientY, div, active: false, anchor: 0, cur: 0 };
   me.timer = setTimeout(() => {
-    const i = hit(div, me.x, me.y, 28);
+    const i = hit(div, me.x, me.y, 22 / zs());
     if (i == null) { if (lp === me) lp = null; return; }
     me.active = true; me.anchor = me.cur = i; paint(div, i, i);
     if (navigator.vibrate) navigator.vibrate(15);
@@ -382,9 +395,10 @@ pagesEl.addEventListener("touchmove", e => {
   const t = e.touches[0];
   if (!lp.active) { if (Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) cancelLP(); return; }
   e.preventDefault();
-  const i = hit(lp.div, t.clientX, t.clientY, 70);
+  const z = zs(), i = hit(lp.div, t.clientX, t.clientY, 70 / z);
   if (i != null && i !== lp.cur) { lp.cur = i; paint(lp.div, lp.anchor, i); }
-  if (t.clientY > innerHeight - 70) window.scrollBy(0, 14); else if (t.clientY < 110) window.scrollBy(0, -14);
+  const vt = vv ? vv.offsetTop : 0, vb = vv ? vt + vv.height : innerHeight;
+  if (t.clientY > vb - 70 / z) window.scrollBy(0, 14 / z); else if (t.clientY < vt + 110 / z) window.scrollBy(0, -14 / z);
 }, { passive: false });
 pagesEl.addEventListener("touchend", e => {
   if (!lp) return;
@@ -446,7 +460,7 @@ async function translate(text, ctx) {
   const key = text + "|" + ctx;
   if (key === lastKey && !sheet.hidden) return;
   lastKey = key;
-  srcEl.textContent = text; sheet.hidden = false;
+  srcEl.textContent = text; sheet.hidden = false; pinAll();
   if (ctl) ctl.abort();
   ctl = new AbortController();
   const mine = ctl;
