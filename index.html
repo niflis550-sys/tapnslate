@@ -455,10 +455,26 @@ function pin(el) {
   const s = zs();
   if (!vv || s < 1.02) { el.style.transform = ""; el.style.transformOrigin = ""; return; }
   el.style.transformOrigin = "0 100%";
-  el.style.transform = "translate(" + vv.offsetLeft + "px," + (vv.offsetTop + vv.height - document.documentElement.clientHeight) + "px) scale(" + 1 / s + ")";
+  let tx = vv.offsetLeft, ty = vv.offsetTop + vv.height - document.documentElement.clientHeight;
+  const put = () => { el.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + 1 / s + ")"; };
+  put();
+  // Gerçek konumu ölç: panelin sol-alt köşesi görünen alanın sol-alt köşesine oturmalı, değilse düzelt
+  const r = el.getBoundingClientRect();
+  const dx = vv.offsetLeft - r.left, dy = vv.offsetTop + vv.height - r.bottom;
+  if (Math.abs(dx) > 1 || Math.abs(dy) > 1) { tx += dx; ty += dy; put(); }
 }
 const pinAll = () => { pin(sheet); pin($("#set")); };
-if (vv) { vv.addEventListener("resize", pinAll); vv.addEventListener("scroll", pinAll); }
+let rafP = 0, pinT = 0;
+const schedulePin = () => { if (!rafP) rafP = requestAnimationFrame(() => { rafP = 0; pinAll(); }); };
+// Yakınlaştırma sürerken paneli geçici gizle (sayfayla birlikte büyümüş görünmesin), durunca yerine koy
+function pinSoon() {
+  const els = [sheet, $("#set")];
+  if (zs() >= 1.02) els.forEach(el => { if (el && !el.hidden) el.style.visibility = "hidden"; });
+  clearTimeout(pinT);
+  pinT = setTimeout(() => { pinAll(); els.forEach(el => { if (el) el.style.visibility = ""; }); }, 200);
+}
+if (vv) { vv.addEventListener("resize", pinSoon); vv.addEventListener("scroll", schedulePin); }
+addEventListener("scroll", schedulePin, { passive: true });
 if (vv) { vv.addEventListener("resize", scheduleQuality); vv.addEventListener("scroll", scheduleQuality); }
 addEventListener("scroll", scheduleQuality, { passive: true });
 function reveal(div, j) {
