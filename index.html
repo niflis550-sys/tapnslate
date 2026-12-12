@@ -42,6 +42,8 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
 #src{flex:1;font-weight:600;color:var(--accent);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #x{background:none;border:0;color:var(--muted);font-size:26px;line-height:1;padding:0 4px;cursor:pointer}
 #out{margin-top:8px;white-space:pre-wrap;font-size:18px}
+.acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.acts .btn2{padding:8px 12px;font-size:14px}
 #set{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
 .card{background:var(--card);width:100%;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;max-height:88vh;overflow:auto}
 .card h2{margin:0 0 4px;font-size:19px}
@@ -69,6 +71,7 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
 <div id="sheet" hidden>
   <div id="top"><div id="src"></div><button id="x" aria-label="Kapat">×</button></div>
   <div id="out"></div>
+  <div class="acts"><button class="btn2" id="cp1">Seçili metni kopyala</button><button class="btn2" id="cp2">Çeviriyi kopyala</button></div>
 </div>
 <div id="set" hidden>
   <div class="card">
@@ -506,12 +509,29 @@ function errText(e) {
   const det = e && e.status ? e.status + " – " + String(e.msg || "").slice(0, 200) : ((e && e.name ? e.name + ": " : "") + (e && e.message ? e.message : String(e)));
   return "Çeviri alınamadı.\nTeknik ayrıntı: " + det;
 }
+let curSel = "";
+async function copyText(t, btn) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(t); ok = true; }
+  catch (e) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = t; ta.style.cssText = "position:fixed;top:0;opacity:0";
+      document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove();
+    } catch (e2) {}
+  }
+  if (!btn.dataset.l) btn.dataset.l = btn.textContent;
+  btn.textContent = ok ? "Kopyalandı ✓" : "Kopyalanamadı";
+  setTimeout(() => { btn.textContent = btn.dataset.l; }, 1500);
+}
+$("#cp1").onclick = e => { if (curSel) copyText(curSel, e.currentTarget); };
+$("#cp2").onclick = e => { const t = out.textContent; if (t && !/^(Çevriliyor|Düzeltiliyor)/.test(t)) copyText(t, e.currentTarget); };
 let ctl = null, lastKey = "";
 async function translate(text, ctx) {
   const key = text + "|" + ctx;
   if (key === lastKey && !sheet.hidden) return;
   lastKey = key;
-  srcEl.textContent = text; sheet.hidden = false; pinAll();
+  srcEl.textContent = text; curSel = text; sheet.hidden = false; pinAll();
   if (ctl) ctl.abort();
   ctl = new AbortController();
   const mine = ctl;
