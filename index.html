@@ -284,20 +284,61 @@ async function build() {
     pagesEl.appendChild(d); io.observe(d);
   }
 }
-async function render(div) {
-  const p = await pdf.getPage(div._n);
-  const vp = p.getViewport({ scale: div._s });
-  div.style.height = vp.height + "px";
-  const dpr = window.devicePixelRatio || 1;
+// Yakınlaştırmaya göre çizim kalitesi (piksel yoğunluğu). Tuval boyutu güvenli sınırda tutulur.
+function qualityFor(w, h) {
+  const want = (window.devicePixelRatio || 1) * Math.max(1, zs());
+  return Math.max(1, Math.min(want, Math.sqrt(12e6 / (w * h)), 8));
+}
+async function drawCanvas(div, p, vp) {
+  const r = qualityFor(vp.width, vp.height);
   const c = document.createElement("canvas");
-  c.width = Math.floor(vp.width * dpr); c.height = Math.floor(vp.height * dpr);
+  c.width = Math.floor(vp.width * r); c.height = Math.floor(vp.height * r);
   c.style.width = vp.width + "px"; c.style.height = vp.height + "px";
-  div.appendChild(c);
-  await p.render({ canvasContext: c.getContext("2d"), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
-  const hl = document.createElement("div");
-  hl.className = "hl"; div.appendChild(hl); div._hl = hl;
-  buildWords(div, await p.getTextContent(), vp);
-  try { markLinks(div, await p.getAnnotations(), vp); } catch (e) {}
+  await p.render({ canvasContext: c.getContext("2d"), viewport: vp, transform: r !== 1 ? [r, 0, 0, r, 0, 0] : null }).promise;
+  const old = div.querySelector("canvas");
+  if (old) old.replaceWith(c); else div.insertBefore(c, div.firstChild);
+  div._q = r;
+}
+async function render(div) {
+  if (div._busy) return;
+  div._busy = true;
+  try {
+    if (!div._p) {
+      const p = await pdf.getPage(div._n);
+      const vp = p.getViewport({ scale: div._s });
+      div._p = p; div._vp = vp;
+      div.style.height = vp.height + "px";
+      await drawCanvas(div, p, vp);
+      const hl = document.createElement("div");
+      hl.className = "hl"; div.appendChild(hl); div._hl = hl;
+      buildWords(div, await p.getTextContent(), vp);
+      try { markLinks(div, await p.getAnnotations(), vp); } catch (e) {}
+    } else {
+      await drawCanvas(div, div._p, div._vp);
+    }
+  } catch (e) {}
+  div._busy = false;
+}
+// Yakınlaştırma bitince görünen sayfaları daha keskin yeniden çizer, uzaktaki yüksek çözünürlüklüleri bellekten atar
+let qT = 0;
+function scheduleQuality() { clearTimeout(qT); qT = setTimeout(refreshQuality, 300); }
+async function refreshQuality() {
+  if (!pdf) return;
+  const base = window.devicePixelRatio || 1;
+  const vt = vv ? vv.offsetTop : 0, vh = vv ? vv.height : innerHeight;
+  for (const div of Array.from(pagesEl.children)) {
+    if (!div._vp || div._busy || !div._q) continue;
+    const rc = div.getBoundingClientRect();
+    const near = rc.bottom > vt - 300 && rc.top < vt + vh + 300;
+    if (near) {
+      if (div._q < qualityFor(div._vp.width, div._vp.height) * 0.85) await render(div);
+    } else if (div._q > base * 1.3) {
+      const c = div.querySelector("canvas");
+      if (c) c.remove();
+      div._q = 0;
+      if (io) io.observe(div);
+    }
+  }
 }
 const mctx = document.createElement("canvas").getContext("2d");
 mctx.font = "100px sans-serif";
@@ -407,6 +448,8 @@ function pin(el) {
 }
 const pinAll = () => { pin(sheet); pin($("#set")); };
 if (vv) { vv.addEventListener("resize", pinAll); vv.addEventListener("scroll", pinAll); }
+if (vv) { vv.addEventListener("resize", scheduleQuality); vv.addEventListener("scroll", scheduleQuality); }
+addEventListener("scroll", scheduleQuality, { passive: true });
 function reveal(div, j) {
   const w = div._words[j], wy = div.getBoundingClientRect().top + w.tp + w.h;
   const top = vv ? vv.offsetTop : 0, h = vv ? vv.height : innerHeight, frac = (wy - top) / h;
