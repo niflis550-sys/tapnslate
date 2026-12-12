@@ -14,7 +14,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--card);z-index:10}
-header{position:sticky;top:env(safe-area-inset-top,0px);z-index:9;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:9;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line)}
 header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:14px}
 .btn{display:inline-block;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 16px;font:600 15px system-ui,sans-serif;cursor:pointer}
 .btn2{background:none;color:var(--accent);border:1px solid var(--accent);border-radius:10px;padding:10px 16px;font:600 15px system-ui,sans-serif;cursor:pointer}
@@ -44,6 +44,13 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
 #out{margin-top:8px;white-space:pre-wrap;font-size:18px}
 .acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
 .acts .btn2{padding:8px 12px;font-size:14px}
+#sbar{flex-basis:100%;display:flex;align-items:center;gap:6px}
+#sbar[hidden]{display:none}
+#sq{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+#scount{font-size:13px;color:var(--muted);white-space:nowrap;min-width:3.5em;text-align:right}
+.sh{position:absolute;inset:0;pointer-events:none}
+.sh div{position:absolute;background:rgba(70,140,255,.32);border-radius:3px}
+.sh .cur{background:rgba(255,130,0,.5)}
 #set{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
 .card{background:var(--card);width:100%;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;max-height:88vh;overflow:auto}
 .card h2{margin:0 0 4px;font-size:19px}
@@ -59,8 +66,10 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
   <label class="btn" for="file">PDF aç</label>
   <input id="file" type="file" accept="application/pdf">
   <span id="name">Henüz dosya yok</span>
+  <button class="ico" id="srch" aria-label="Ara" hidden>🔍</button>
   <button class="ico" id="home" aria-label="Kütüphane" hidden>📚</button>
   <button class="ico" id="gear" aria-label="Ayarlar">⚙</button>
+  <div id="sbar" hidden><input id="sq" type="search" enterkeyhint="search" autocomplete="off" placeholder="Kitapta ara…"><span id="scount"></span><button class="ico" id="sprev" aria-label="Önceki">↑</button><button class="ico" id="snext" aria-label="Sonraki">↓</button><button class="ico" id="sclose" aria-label="Aramayı kapat">✕</button></div>
 </header>
 <div id="empty">
   <h1>Dokun &amp; Çevir</h1>
@@ -188,13 +197,13 @@ async function openBook(blob, meta) {
     pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
   } catch (err) {
     pdf = null; cur = null; pagesEl.textContent = "";
-    $("#home").hidden = true; $("#name").textContent = "Henüz dosya yok"; $("#empty").hidden = false;
+    $("#home").hidden = true; $("#srch").hidden = true; $("#name").textContent = "Henüz dosya yok"; $("#empty").hidden = false;
     $("#msg").textContent = "PDF açılamadı. Başka bir dosya dene.";
     return;
   }
   meta.pages = pdf.numPages;
   cur = meta;
-  $("#empty").hidden = true; $("#home").hidden = false;
+  $("#empty").hidden = true; $("#home").hidden = false; $("#srch").hidden = false; closeSearch();
   $("#name").textContent = meta.name;
   closeSheet();
   if (!history.state || !history.state.book) history.pushState({ book: 1 }, "");
@@ -214,7 +223,7 @@ function goHome() {
   ready = false; cur = null; pdf = null;
   if (io) io.disconnect();
   pagesEl.textContent = ""; closeSheet();
-  $("#name").textContent = "Kütüphane"; $("#home").hidden = true; $("#empty").hidden = false;
+  $("#name").textContent = "Kütüphane"; $("#home").hidden = true; $("#srch").hidden = true; closeSearch(); $("#empty").hidden = false;
   window.scrollTo(0, 0);
   renderLib();
 }
@@ -313,6 +322,7 @@ async function render(div) {
       hl.className = "hl"; div.appendChild(hl); div._hl = hl;
       buildWords(div, await p.getTextContent(), vp);
       try { markLinks(div, await p.getAnnotations(), vp); } catch (e) {}
+      if (SR.q) paintPage(div);
     } else {
       await drawCanvas(div, div._p, div._vp);
     }
@@ -342,7 +352,7 @@ async function refreshQuality() {
 }
 const mctx = document.createElement("canvas").getContext("2d");
 mctx.font = "100px sans-serif";
-function buildWords(div, tc, vp) {
+function extractWords(tc, vp) {
   const words = [];
   for (const it of tc.items) {
     const s = it.str;
@@ -359,8 +369,9 @@ function buildWords(div, tc, vp) {
       words.push({ t: m[0], l: tx[4] + pre / full * total, tp: tx[5] - fh * 0.85, w: Math.max(ww / full * total, 4), h: fh * 1.05 });
     }
   }
-  div._words = words;
+  return words;
 }
+function buildWords(div, tc, vp) { div._words = extractWords(tc, vp); }
 /* ---------- PDF içi bağlantılar: dokun = git, basılı tut = çevir ---------- */
 function markLinks(div, anns, vp) {
   const links = [];
@@ -511,6 +522,136 @@ pagesEl.addEventListener("touchend", e => {
   lp = null;
 }, { passive: false });
 pagesEl.addEventListener("touchcancel", cancelLP);
+
+/* ---------- Kitapta arama ---------- */
+const SR = { q: "", matches: [], byPage: {}, k: -1, tok: 0 };
+let IDX = null, sqT = 0;
+const norm = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const qnOf = q => q.trim().split(/\s+/).map(norm).join(" ");
+const setCount = t => { $("#scount").textContent = t; };
+function tokenAt(offs, c) {
+  let lo = 0, hi = offs.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (offs[m] <= c) lo = m; else hi = m - 1; }
+  return lo;
+}
+async function buildIndex(doc, onProg) {
+  if (IDX && IDX.pdf === doc) return IDX;
+  const idx = { pdf: doc, strs: [], offs: [] };
+  for (let n = 1; n <= doc.numPages; n++) {
+    const pg = await doc.getPage(n);
+    const ws = extractWords(await pg.getTextContent(), pg.getViewport({ scale: 1 }));
+    const offs = [], parts = [];
+    let pos = 0;
+    ws.forEach(w => { const t = norm(w.t); offs.push(pos); parts.push(t); pos += t.length + 1; });
+    idx.strs.push(parts.join(" ")); idx.offs.push(offs);
+    if (n % 10 === 0) { if (onProg) onProg(n); await new Promise(r => setTimeout(r, 0)); }
+  }
+  IDX = idx;
+  return idx;
+}
+function lineRects(div, a, b) {
+  const out = [];
+  let cur = null;
+  for (let k = a; k <= b; k++) {
+    const w = div._words[k];
+    if (!w) continue;
+    if (cur && Math.abs(w.tp - cur.tp) < cur.h * 0.6) { cur.r = Math.max(cur.r, w.l + w.w); cur.l = Math.min(cur.l, w.l); }
+    else { if (cur) out.push(cur); cur = { l: w.l, tp: w.tp, h: w.h, r: w.l + w.w }; }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+function paintPage(div) {
+  if (!div._words) return;
+  let layer = div._sh;
+  if (!layer) { layer = div._sh = document.createElement("div"); layer.className = "sh"; div.insertBefore(layer, div._hl || null); }
+  layer.textContent = "";
+  const curM = SR.matches[SR.k];
+  (SR.byPage[div._n] || []).forEach(m => lineRects(div, m.a, m.b).forEach(c => {
+    const d = document.createElement("div");
+    d.style.cssText = "left:" + (c.l - 1) + "px;top:" + c.tp + "px;width:" + (c.r - c.l + 2) + "px;height:" + c.h + "px";
+    if (m === curM) d.className = "cur";
+    layer.appendChild(d);
+  }));
+}
+function paintAllSearch() {
+  Object.keys(SR.byPage).forEach(n => { const d = pagesEl.children[n - 1]; if (d) paintPage(d); });
+}
+function clearHighlights() { for (const d of pagesEl.children) if (d._sh) d._sh.textContent = ""; }
+function closeSearch() {
+  clearTimeout(sqT); SR.tok++;
+  SR.q = ""; SR.matches = []; SR.byPage = {}; SR.k = -1;
+  clearHighlights();
+  $("#sbar").hidden = true; $("#sq").value = ""; setCount("");
+}
+async function ensureWords(div) {
+  for (let i = 0; i < 80 && !div._words; i++) {
+    await render(div);
+    if (!div._words) await new Promise(r => setTimeout(r, 100));
+  }
+}
+async function showMatch(k) {
+  const m = SR.matches[k];
+  if (!m) return;
+  const div = pagesEl.children[m.p - 1];
+  if (!div) return;
+  const vh = vv ? vv.height : innerHeight;
+  window.scrollTo(0, Math.max(0, div.getBoundingClientRect().top + window.scrollY - headB()));
+  await ensureWords(div);
+  if (SR.matches[k] !== m) return;
+  const w = div._words && div._words[m.a];
+  if (w) window.scrollTo(0, Math.max(0, div.getBoundingClientRect().top + window.scrollY + w.tp - headB() - vh * 0.25));
+  paintAllSearch();
+}
+async function runSearch(q) {
+  if (!pdf) return;
+  const doc = pdf, tok = ++SR.tok, qn = qnOf(q);
+  SR.q = ""; SR.matches = []; SR.byPage = {}; SR.k = -1;
+  clearHighlights();
+  if (qn.length < 2) { setCount(""); return; }
+  setCount("Taranıyor…");
+  const idx = await buildIndex(doc, n => { if (tok === SR.tok) setCount("Taranıyor " + n + "/" + doc.numPages); });
+  if (tok !== SR.tok || pdf !== doc) return;
+  const matches = [], byPage = {};
+  idx.strs.forEach((str, i) => {
+    let from = 0, at;
+    while ((at = str.indexOf(qn, from)) !== -1) {
+      const m = { p: i + 1, a: tokenAt(idx.offs[i], at), b: tokenAt(idx.offs[i], at + qn.length - 1) };
+      matches.push(m);
+      (byPage[m.p] = byPage[m.p] || []).push(m);
+      from = at + qn.length;
+    }
+  });
+  if (!matches.length) { setCount("Sonuç yok"); return; }
+  SR.q = qn; SR.matches = matches; SR.byPage = byPage;
+  const pos = curPos();
+  let k = matches.findIndex(m => m.p >= (pos ? pos.page : 1));
+  if (k < 0) k = 0;
+  SR.k = k;
+  setCount((k + 1) + " / " + matches.length);
+  await showMatch(k);
+}
+function step(d) {
+  if (!SR.matches.length) return;
+  SR.k = (SR.k + d + SR.matches.length) % SR.matches.length;
+  setCount((SR.k + 1) + " / " + SR.matches.length);
+  showMatch(SR.k);
+}
+$("#srch").onclick = () => {
+  const b = $("#sbar");
+  if (!b.hidden) { closeSearch(); return; }
+  b.hidden = false; $("#sq").focus();
+};
+$("#sclose").onclick = closeSearch;
+$("#sprev").onclick = () => step(-1);
+$("#snext").onclick = () => step(1);
+$("#sq").addEventListener("input", () => { clearTimeout(sqT); sqT = setTimeout(() => runSearch($("#sq").value), 700); });
+$("#sq").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  e.preventDefault(); clearTimeout(sqT);
+  if (SR.q && qnOf($("#sq").value) === SR.q) step(1); else runSearch($("#sq").value);
+  $("#sq").blur();
+});
 
 /* ---------- Çeviri (Gemini) + önbellek ---------- */
 let TC = [];
