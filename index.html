@@ -294,6 +294,7 @@ async function render(div) {
   const hl = document.createElement("div");
   hl.className = "hl"; div.appendChild(hl); div._hl = hl;
   buildWords(div, await p.getTextContent(), vp);
+  try { markLinks(div, await p.getAnnotations(), vp); } catch (e) {}
 }
 const mctx = document.createElement("canvas").getContext("2d");
 mctx.font = "100px sans-serif";
@@ -315,6 +316,50 @@ function buildWords(div, tc, vp) {
     }
   }
   div._words = words;
+}
+/* ---------- PDF içi bağlantılar: dokun = git, basılı tut = çevir ---------- */
+function markLinks(div, anns, vp) {
+  const links = [];
+  for (const a of anns) {
+    if (a.subtype !== "Link" || !a.rect) continue;
+    const dest = a.dest || null, url = a.url || a.unsafeUrl || null;
+    if (!dest && !url) continue;
+    const r = vp.convertToViewportRectangle(a.rect);
+    links.push({ l: Math.min(r[0], r[2]), tp: Math.min(r[1], r[3]), r: Math.max(r[0], r[2]), b: Math.max(r[1], r[3]), dest, url });
+  }
+  div._links = links;
+  (div._words || []).forEach(w => {
+    const cx = w.l + w.w / 2, cy = w.tp + w.h / 2;
+    w.link = links.find(k => cx >= k.l && cx <= k.r && cy >= k.tp && cy <= k.b) || null;
+  });
+}
+function linkAt(div, x, y) {
+  const r = div.getBoundingClientRect(), px = x - r.left, py = y - r.top;
+  return (div._links || []).find(k => px >= k.l && px <= k.r && py >= k.tp && py <= k.b) || null;
+}
+async function goDest(dest) {
+  try {
+    let d = dest;
+    if (typeof d === "string") d = await pdf.getDestination(d);
+    if (!Array.isArray(d)) return;
+    const ref = d[0];
+    const n = (ref && typeof ref === "object") ? (await pdf.getPageIndex(ref)) + 1 : (Number.isInteger(ref) ? ref + 1 : 0);
+    const div = pagesEl.children[n - 1];
+    if (!n || !div) return;
+    let off = 0;
+    if (d[1] && d[1].name === "XYZ" && d[3] != null) {
+      const p = await pdf.getPage(n);
+      off = p.getViewport({ scale: div._s }).convertToViewportPoint(d[2] || 0, d[3])[1];
+    }
+    const top = div.getBoundingClientRect().top + window.scrollY + Math.max(0, off - 12) - headB();
+    window.scrollTo(0, Math.max(0, top));
+  } catch (e) {}
+}
+function follow(lk) {
+  clearPaint();
+  if (!sheet.hidden) closeSheet();
+  if (lk.dest) goDest(lk.dest);
+  else if (lk.url && /^https?:\/\//i.test(lk.url)) window.open(lk.url, "_blank", "noopener");
 }
 const pageAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest ? el.closest(".page") : null; };
 function hit(div, cx, cy, tol) {
@@ -370,7 +415,13 @@ $("#x").addEventListener("click", closeSheet);
 pagesEl.addEventListener("click", e => {
   if (Date.now() - suppress < 600) return;
   const div = pageAt(e.clientX, e.clientY), i = hit(div, e.clientX, e.clientY, 10 / zs());
-  if (i == null) { if (!sheet.hidden) closeSheet(); return; }
+  if (i == null) {
+    const lk = div && linkAt(div, e.clientX, e.clientY);
+    if (lk) { follow(lk); return; }
+    if (!sheet.hidden) closeSheet();
+    return;
+  }
+  if (div._words[i].link) { follow(div._words[i].link); return; }
   const word = div._words[i].t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   if (!word) return;
   paint(div, i, i); translate(word, ctxOf(div, i, i)); reveal(div, i);
