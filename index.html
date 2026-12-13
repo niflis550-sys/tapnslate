@@ -51,6 +51,11 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
 .sh{position:absolute;inset:0;pointer-events:none}
 .sh div{position:absolute;background:rgba(70,140,255,.32);border-radius:3px}
 .sh .cur{background:rgba(255,130,0,.5)}
+#lockw{position:fixed;right:0;bottom:0;z-index:15;padding:0 12px 12px 0;pointer-events:none}
+#lockw[hidden]{display:none}
+#lockb{pointer-events:auto;width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:22px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer}
+html.hlock #lockb{background:var(--accent);border-color:var(--accent)}
+html.hlock #pages{touch-action:pan-y pinch-zoom}
 #set{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
 .card{background:var(--card);width:100%;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;max-height:88vh;overflow:auto}
 .card h2{margin:0 0 4px;font-size:19px}
@@ -82,6 +87,7 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
   <div id="out"></div>
   <div class="acts"><button class="btn2" id="cp1">Seçili metni kopyala</button><button class="btn2" id="cp2">Çeviriyi kopyala</button></div>
 </div>
+<div id="lockw" hidden><button id="lockb" aria-label="Yatay kaydırmayı kilitle veya aç">🔓</button></div>
 <div id="set" hidden>
   <div class="card">
     <h2>Ayarlar</h2>
@@ -226,6 +232,7 @@ function goHome() {
   $("#name").textContent = "Kütüphane"; $("#home").hidden = true; $("#srch").hidden = true; closeSearch(); $("#empty").hidden = false;
   window.scrollTo(0, 0);
   renderLib();
+  pinAll();
 }
 $("#home").onclick = () => { if (history.state && history.state.book) history.back(); else goHome(); };
 addEventListener("popstate", () => { if (cur) goHome(); });
@@ -463,18 +470,41 @@ function pin(el) {
   const dx = vv.offsetLeft - r.left, dy = vv.offsetTop + vv.height - r.bottom;
   if (Math.abs(dx) > 1 || Math.abs(dy) > 1) { tx += dx; ty += dy; put(); }
 }
-const pinAll = () => { pin(sheet); pin($("#set")); };
+function pinBR(el) {
+  if (!el || el.hidden) return;
+  const s = zs();
+  if (!vv || s < 1.02) { el.style.transform = ""; return; }
+  el.style.transformOrigin = "100% 100%";
+  const de = document.documentElement;
+  let tx = vv.offsetLeft + vv.width - de.clientWidth, ty = vv.offsetTop + vv.height - de.clientHeight;
+  const put = () => { el.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + 1 / s + ")"; };
+  put();
+  const r = el.getBoundingClientRect();
+  const dx = vv.offsetLeft + vv.width - r.right, dy = vv.offsetTop + vv.height - r.bottom;
+  if (Math.abs(dx) > 1 || Math.abs(dy) > 1) { tx += dx; ty += dy; put(); }
+}
+const lockw = $("#lockw");
+const pinAll = () => {
+  lockw.hidden = !(pdf && zs() >= 1.02);
+  lockw.style.paddingBottom = (sheet.hidden ? 12 : sheet.offsetHeight + 12) + "px";
+  pin(sheet); pin($("#set")); pinBR(lockw);
+};
 let rafP = 0, pinT = 0;
 const schedulePin = () => { if (!rafP) rafP = requestAnimationFrame(() => { rafP = 0; pinAll(); }); };
 // Yakınlaştırma sürerken paneli geçici gizle (sayfayla birlikte büyümüş görünmesin), durunca yerine koy
 function pinSoon() {
-  const els = [sheet, $("#set")];
+  const els = [sheet, $("#set"), lockw];
   if (zs() >= 1.02) els.forEach(el => { if (el && !el.hidden) el.style.visibility = "hidden"; });
   clearTimeout(pinT);
   pinT = setTimeout(() => { pinAll(); els.forEach(el => { if (el) el.style.visibility = ""; }); }, 200);
 }
 if (vv) { vv.addEventListener("resize", pinSoon); vv.addEventListener("scroll", schedulePin); }
 addEventListener("scroll", schedulePin, { passive: true });
+if (window.ResizeObserver) new ResizeObserver(schedulePin).observe(sheet);
+$("#lockb").onclick = () => {
+  const on = document.documentElement.classList.toggle("hlock");
+  $("#lockb").textContent = on ? "🔒" : "🔓";
+};
 if (vv) { vv.addEventListener("resize", scheduleQuality); vv.addEventListener("scroll", scheduleQuality); }
 addEventListener("scroll", scheduleQuality, { passive: true });
 function reveal(div, j) {
