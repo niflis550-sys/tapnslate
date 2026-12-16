@@ -56,6 +56,7 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
 #lockb{pointer-events:auto;width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:22px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer}
 html.hlock #lockb{background:var(--accent);border-color:var(--accent)}
 html.hlock #pages{touch-action:pan-y pinch-zoom}
+#loupe{position:fixed;display:none;z-index:25;pointer-events:none;border:2px solid var(--accent);border-radius:14px;box-shadow:0 4px 16px rgba(0,0,0,.35);background:#fff;transform-origin:50% 50%}
 #set{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
 .card{background:var(--card);width:100%;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;max-height:88vh;overflow:auto}
 .card h2{margin:0 0 4px;font-size:19px}
@@ -87,6 +88,7 @@ html.hlock #pages{touch-action:pan-y pinch-zoom}
   <div id="out"></div>
   <div class="acts"><button class="btn2" id="cp1">Seçili metni kopyala</button><button class="btn2" id="cp2">Çeviriyi kopyala</button></div>
 </div>
+<canvas id="loupe"></canvas>
 <div id="lockw" hidden><button id="lockb" aria-label="Yatay kaydırmayı kilitle veya aç">🔓</button></div>
 <div id="set" hidden>
   <div class="card">
@@ -529,8 +531,43 @@ pagesEl.addEventListener("click", e => {
   if (!word) return;
   paint(div, i, i); translate(word, ctxOf(div, i, i)); reveal(div, i);
 });
+/* ---------- Seçerken parmağın altını gösteren büyüteç ---------- */
+const lcv = $("#loupe"), lctx = lcv.getContext("2d");
+const LW = 160, LH = 80, LMAG = 2.2;
+(() => {
+  const d = window.devicePixelRatio || 1;
+  lcv.width = LW * d; lcv.height = LH * d;
+  lcv.style.width = LW + "px"; lcv.style.height = LH + "px";
+  lctx.scale(d, d);
+})();
+function showLoupe(div, x, y, i, j) {
+  const r = div.getBoundingClientRect(), px = x - r.left, py = y - r.top;
+  const sw = LW / LMAG, sh = LH / LMAG, sx = px - sw / 2, sy = py - sh / 2;
+  lctx.fillStyle = "#fff"; lctx.fillRect(0, 0, LW, LH);
+  const cvs = div.querySelector("canvas"), q = div._q || 1;
+  if (cvs) { try { lctx.drawImage(cvs, sx * q, sy * q, sw * q, sh * q, 0, 0, LW, LH); } catch (e) {} }
+  lctx.fillStyle = "rgba(255,176,0,.45)";
+  lineRects(div, i, j).forEach(c => lctx.fillRect((c.l - sx) * LMAG, (c.tp - sy) * LMAG, (c.r - c.l) * LMAG, c.h * LMAG));
+  lctx.fillStyle = "rgba(220,40,40,.9)";
+  lctx.fillRect(LW / 2 - 1, LH / 2 - 14, 2, 28);
+  const z = zs();
+  let cx = x, cy = y - 95 / z;
+  if (vv) {
+    const m = 8 / z;
+    cx = Math.min(Math.max(cx, vv.offsetLeft + LW / (2 * z) + m), vv.offsetLeft + vv.width - LW / (2 * z) - m);
+    if (cy - LH / (2 * z) < vv.offsetTop + m) cy = y + 95 / z;
+  } else {
+    cx = Math.min(Math.max(cx, LW / 2 + 8), innerWidth - LW / 2 - 8);
+    if (cy - LH / 2 < 8) cy = y + 95;
+  }
+  lcv.style.left = (cx - LW / 2) + "px"; lcv.style.top = (cy - LH / 2) + "px";
+  lcv.style.transform = z > 1.02 ? "scale(" + 1 / z + ")" : "";
+  lcv.style.display = "block";
+}
+const hideLoupe = () => { lcv.style.display = "none"; };
+
 let lp = null;
-const cancelLP = () => { if (lp) clearTimeout(lp.timer); lp = null; };
+const cancelLP = () => { if (lp) clearTimeout(lp.timer); lp = null; hideLoupe(); };
 pagesEl.addEventListener("contextmenu", e => e.preventDefault());
 pagesEl.addEventListener("touchstart", e => {
   if (e.touches.length !== 1) { cancelLP(); return; }
@@ -540,7 +577,7 @@ pagesEl.addEventListener("touchstart", e => {
   me.timer = setTimeout(() => {
     const i = hit(div, me.x, me.y, 22 / zs());
     if (i == null) { if (lp === me) lp = null; return; }
-    me.active = true; me.anchor = me.cur = i; paint(div, i, i);
+    me.active = true; me.anchor = me.cur = i; paint(div, i, i); showLoupe(div, me.x, me.y, i, i);
     if (navigator.vibrate) navigator.vibrate(15);
   }, 380);
 }, { passive: true });
@@ -551,12 +588,13 @@ pagesEl.addEventListener("touchmove", e => {
   e.preventDefault();
   const z = zs(), i = hit(lp.div, t.clientX, t.clientY, 70 / z);
   if (i != null && i !== lp.cur) { lp.cur = i; paint(lp.div, lp.anchor, i); }
+  showLoupe(lp.div, t.clientX, t.clientY, Math.min(lp.anchor, lp.cur), Math.max(lp.anchor, lp.cur));
   const vt = vv ? vv.offsetTop : 0, vb = vv ? vt + vv.height : innerHeight;
   if (t.clientY > vb - 70 / z) window.scrollBy(0, 14 / z); else if (t.clientY < vt + 110 / z) window.scrollBy(0, -14 / z);
 }, { passive: false });
 pagesEl.addEventListener("touchend", e => {
   if (!lp) return;
-  clearTimeout(lp.timer);
+  clearTimeout(lp.timer); hideLoupe();
   if (lp.active) {
     e.preventDefault(); suppress = Date.now();
     const a = lp.anchor, b = lp.cur, i = Math.min(a, b), j = Math.max(a, b);
