@@ -246,11 +246,9 @@ async function openBook(blob, meta) {
   ANN = {}; UNDO = [];
   try { const rec = await idb("notes", "readonly", o => o.get(meta.id)); if (rec && rec.ann) ANN = rec.ann; } catch (e) {}
   await build();
-  const d = pagesEl.children[Math.min(meta.page || 1, pdf.numPages) - 1];
-  if (d && ((meta.page || 1) > 1 || (meta.off || 0) > 0.02)) {
-    await new Promise(r => requestAnimationFrame(r));
-    const top = d.getBoundingClientRect().top + window.scrollY + (meta.off || 0) * d.offsetHeight - headB();
-    window.scrollTo(0, Math.max(0, top));
+  if ((meta.page || 1) > 1 || (meta.off || 0) > 0.02) {
+    await Promise.race([SZP, new Promise(r => setTimeout(r, 2500))]);
+    await scrollToPos(meta.page || 1, meta.off);
   }
   lastPg = 0; updateNav();
   setTimeout(() => { ready = true; }, 900);
@@ -319,25 +317,73 @@ $("#file").addEventListener("change", async e => {
   await openBook(blob, meta);
 });
 renderLib();
+let SZ = 0, SZP = null, LAYW = 0, relT = 0;
 async function build() {
   pagesEl.textContent = "";
   if (io) io.disconnect();
-  const w = pagesEl.clientWidth;
-  const v1 = (await pdf.getPage(1)).getViewport({ scale: 1 });
-  const scale = w / v1.width;
+  const doc = pdf, gen = ++SZ;
+  LAYW = pagesEl.clientWidth;
+  const w = Math.max(280, LAYW);
+  // Geçici yer tutucu boyutu: 2. sayfa (1. sayfa çoğu kitapta kapaktır). Gerçek boyutlar arka planda okunur.
+  const rv = (await doc.getPage(Math.min(2, doc.numPages))).getViewport({ scale: 1 });
+  if (pdf !== doc || gen !== SZ) return;
+  const ph = rv.height * w / rv.width;
   io = new IntersectionObserver(es => es.forEach(en => {
     if (!en.isIntersecting) return;
     io.unobserve(en.target);
     if (dragN) { const t = en.target; setTimeout(() => { if (io) io.observe(t); }, 250); return; }
     render(en.target);
   }), { rootMargin: "900px 0px" });
-  for (let n = 1; n <= pdf.numPages; n++) {
+  for (let n = 1; n <= doc.numPages; n++) {
     const d = document.createElement("div");
     d.className = "page";
-    d.style.width = w + "px"; d.style.height = v1.height * scale + "px";
-    d._n = n; d._s = scale;
+    d.style.width = w + "px"; d.style.height = ph + "px";
+    d._n = n; d._W = w;
     pagesEl.appendChild(d); io.observe(d);
   }
+  SZP = sizePass(doc, w, gen);
+}
+// Her sayfanın gerçek boyutunu okuyup yer tutucu yüksekliğini düzeltir; ekrandaki sayfa yerinde kalır
+async function sizePass(doc, w, gen) {
+  const N = doc.numPages;
+  for (let a = 1; a <= N; a += 30) {
+    const ids = [];
+    for (let n = a; n < Math.min(N + 1, a + 30); n++) ids.push(n);
+    const vps = await Promise.all(ids.map(n => doc.getPage(n).then(pg => pg.getViewport({ scale: 1 })).catch(() => null)));
+    if (pdf !== doc || gen !== SZ) return;
+    const cp = curPos(), anchor = cp ? pagesEl.children[cp.page - 1] : null;
+    const before = anchor ? anchor.getBoundingClientRect().top : 0;
+    ids.forEach((n, i) => {
+      const d = pagesEl.children[n - 1], v = vps[i];
+      if (d && v && !d._vp) d.style.height = (v.height * w / v.width) + "px";
+    });
+    if (anchor && !dragN) {
+      const diff = anchor.getBoundingClientRect().top - before;
+      if (Math.abs(diff) > 0.5) window.scrollBy(0, diff);
+    }
+    await new Promise(r => setTimeout(r, 0));
+  }
+}
+async function scrollToPos(page, off) {
+  const d = pagesEl.children[Math.min(page, pdf.numPages) - 1];
+  if (!d) return;
+  await new Promise(r => requestAnimationFrame(r));
+  window.scrollTo(0, Math.max(0, d.getBoundingClientRect().top + window.scrollY + (off || 0) * d.offsetHeight - headB()));
+}
+// Ekran döndürülünce ya da genişlik değişince sayfaları yeni genişliğe göre baştan kur
+addEventListener("resize", () => {
+  clearTimeout(relT);
+  relT = setTimeout(async () => {
+    if (!pdf || !pagesEl.children.length || Math.abs(pagesEl.clientWidth - LAYW) < 3) return;
+    const pos = curPos();
+    await build();
+    if (pos) await scrollToPos(pos.page, pos.off);
+  }, 300);
+});
+function noText() {
+  srcEl.textContent = ""; curSel = "";
+  out.textContent = "Bu sayfada seçilebilir metin yok (taranmış görüntü). Çeviri, arama ve vurgu için metin katmanı gerekir. Kalem ve silgi çalışır.";
+  sheet.hidden = false; pinAll();
 }
 // Yakınlaştırmaya göre çizim kalitesi (piksel yoğunluğu). Tuval boyutu güvenli sınırda tutulur.
 function qualityFor(w, h) {
@@ -360,9 +406,11 @@ async function render(div) {
   try {
     if (!div._p) {
       const p = await pdf.getPage(div._n);
+      const v1 = p.getViewport({ scale: 1 });
+      div._s = div._W / v1.width;          // her sayfa kendi genişliğine göre ekrana sığdırılır
       const vp = p.getViewport({ scale: div._s });
       div._p = p; div._vp = vp;
-      div.style.height = vp.height + "px";
+      div.style.width = vp.width + "px"; div.style.height = vp.height + "px";
       await drawCanvas(div, p, vp);
       drawAnn(div);
       const hl = document.createElement("div");
@@ -451,7 +499,7 @@ async function goDest(dest) {
     let off = 0;
     if (d[1] && d[1].name === "XYZ" && d[3] != null) {
       const p = await pdf.getPage(n);
-      off = p.getViewport({ scale: div._s }).convertToViewportPoint(d[2] || 0, d[3])[1];
+      off = p.getViewport({ scale: div._W / p.getViewport({ scale: 1 }).width }).convertToViewportPoint(d[2] || 0, d[3])[1];
     }
     const top = div.getBoundingClientRect().top + window.scrollY + Math.max(0, off - 12) - headB();
     window.scrollTo(0, Math.max(0, top));
@@ -560,6 +608,7 @@ pagesEl.addEventListener("click", e => {
   if (TOOL === "e") { eraseAt(e.clientX, e.clientY); return; }
   if (TOOL !== "none") return;
   const div = pageAt(e.clientX, e.clientY), i = hit(div, e.clientX, e.clientY, 10 / zs());
+  if (div && div._words && !div._words.length && TOOL === "none") { noText(); return; }
   if (i == null) {
     const lk = div && linkAt(div, e.clientX, e.clientY);
     if (lk) { follow(lk); return; }
