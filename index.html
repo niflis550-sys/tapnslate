@@ -54,6 +54,14 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
 .sh .cur{background:rgba(255,130,0,.5)}
 #lockw{position:fixed;right:0;bottom:0;z-index:15;padding:0 12px 12px 0;pointer-events:none}
 #lockw[hidden]{display:none}
+#navw{position:fixed;inset:0;z-index:14;pointer-events:none;transform-origin:0 100%}
+#navw[hidden]{display:none}
+#pind{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:rgba(30,28,25,.88);color:#fff;padding:6px 14px;border-radius:16px;font:600 14px system-ui,sans-serif;white-space:nowrap;opacity:0;transition:opacity .2s}
+#pind.on{opacity:1}
+#sthumb{position:absolute;right:0;width:30px;height:64px;opacity:0;pointer-events:none;touch-action:none;transition:opacity .25s}
+#sthumb::before{content:"";position:absolute;right:5px;top:0;bottom:0;width:8px;border-radius:4px;background:rgba(110,100,90,.8);transition:width .15s}
+#sthumb.on{opacity:1;pointer-events:auto}
+#sthumb.drag::before{width:14px;background:var(--accent)}
 #lockb{pointer-events:auto;width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:22px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer}
 html.hlock #lockb{background:var(--accent);border-color:var(--accent)}
 html.hlock #pages{touch-action:pan-y pinch-zoom}
@@ -89,6 +97,7 @@ html.hlock #pages{touch-action:pan-y pinch-zoom}
   <div id="out"></div>
   <div class="acts"><button class="btn2" id="cp1">Seçili metni kopyala</button><button class="btn2" id="cp2">Çeviriyi kopyala</button></div>
 </div>
+<div id="navw" hidden><div id="pind"></div><div id="sthumb"></div></div>
 <canvas id="loupe"></canvas>
 <div id="lockw" hidden><button id="lockb" aria-label="Yatay kaydırmayı kilitle veya aç">🔓</button></div>
 <div id="set" hidden>
@@ -225,6 +234,7 @@ async function openBook(blob, meta) {
     const top = d.getBoundingClientRect().top + window.scrollY + (meta.off || 0) * d.offsetHeight - headB();
     window.scrollTo(0, Math.max(0, top));
   }
+  lastPg = 0; updateNav();
   setTimeout(() => { ready = true; }, 900);
   idb("books", "readwrite", o => o.put(cur)).catch(() => {});
 }
@@ -238,6 +248,7 @@ function goHome() {
   window.scrollTo(0, 0);
   renderLib();
   pinAll();
+  updateNav();
 }
 $("#home").onclick = () => { if (history.state && history.state.book) history.back(); else goHome(); };
 addEventListener("popstate", () => { if (cur) goHome(); });
@@ -296,7 +307,12 @@ async function build() {
   const w = pagesEl.clientWidth;
   const v1 = (await pdf.getPage(1)).getViewport({ scale: 1 });
   const scale = w / v1.width;
-  io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { io.unobserve(en.target); render(en.target); } }), { rootMargin: "900px 0px" });
+  io = new IntersectionObserver(es => es.forEach(en => {
+    if (!en.isIntersecting) return;
+    io.unobserve(en.target);
+    if (dragN) { const t = en.target; setTimeout(() => { if (io) io.observe(t); }, 250); return; }
+    render(en.target);
+  }), { rootMargin: "900px 0px" });
   for (let n = 1; n <= pdf.numPages; n++) {
     const d = document.createElement("div");
     d.className = "page";
@@ -492,13 +508,13 @@ const lockw = $("#lockw");
 const pinAll = () => {
   lockw.hidden = !(pdf && zs() >= 1.02);
   lockw.style.paddingBottom = (sheet.hidden ? 12 : sheet.offsetHeight + 12) + "px";
-  pin(sheet); pin($("#set")); pinBR(lockw);
+  pin(sheet); pin($("#set")); pin($("#navw")); pinBR(lockw);
 };
 let rafP = 0, pinT = 0;
 const schedulePin = () => { if (!rafP) rafP = requestAnimationFrame(() => { rafP = 0; pinAll(); }); };
 // Yakınlaştırma sürerken paneli geçici gizle (sayfayla birlikte büyümüş görünmesin), durunca yerine koy
 function pinSoon() {
-  const els = [sheet, $("#set"), lockw];
+  const els = [sheet, $("#set"), $("#navw"), lockw];
   if (zs() >= 1.02) els.forEach(el => { if (el && !el.hidden) el.style.visibility = "hidden"; });
   clearTimeout(pinT);
   pinT = setTimeout(() => { pinAll(); els.forEach(el => { if (el) el.style.visibility = ""; }); }, 200);
@@ -609,6 +625,79 @@ pagesEl.addEventListener("touchend", e => {
   lp = null;
 }, { passive: false });
 pagesEl.addEventListener("touchcancel", cancelLP);
+
+/* ---------- Sağda hızlı kaydırma tutacağı + sayfa numarası kutusu ---------- */
+const navw = $("#navw"), thumb = $("#sthumb"), pind = $("#pind");
+const THH = 64;
+let thT = 0, piT = 0, lastPg = 0, dragN = null, navR = 0, jumpR = 0, jumpG = 0;
+function trackBox() {
+  const top = document.querySelector("header").offsetHeight + 8, bot = 24;
+  return { top, h: Math.max(THH + 16, navw.clientHeight - top - bot) };
+}
+function showThumb() {
+  thumb.classList.add("on");
+  clearTimeout(thT);
+  thT = setTimeout(() => { if (!dragN) thumb.classList.remove("on"); }, 1600);
+}
+function showPageInd(n) {
+  if (!pdf) return;
+  pind.textContent = "Sayfa " + n + " / " + pdf.numPages;
+  pind.style.bottom = (sheet.hidden ? 16 : sheet.offsetHeight + 16) + "px";
+  pind.classList.add("on");
+  clearTimeout(piT);
+  piT = setTimeout(() => { if (!dragN) pind.classList.remove("on"); }, 1300);
+}
+function updateNav() {
+  if (!pdf || !pagesEl.children.length) { navw.hidden = true; return; }
+  navw.hidden = false;
+  const p = curPos();
+  if (!p) return;
+  if (!dragN) {
+    const b = trackBox(), f = Math.min(1, ((p.page - 1) + p.off) / pdf.numPages);
+    thumb.style.top = (b.top + f * (b.h - THH)) + "px";
+  }
+  if (p.page !== lastPg) { lastPg = p.page; showPageInd(p.page); }
+}
+addEventListener("scroll", () => {
+  if (!pdf) return;
+  showThumb();
+  if (!navR) navR = requestAnimationFrame(() => { navR = 0; updateNav(); });
+}, { passive: true });
+function jumpTo(g) {
+  jumpG = g;
+  if (jumpR) return;
+  jumpR = requestAnimationFrame(() => {
+    jumpR = 0;
+    const N = pdf ? pdf.numPages : 0;
+    if (!N) return;
+    const t = Math.min(N - 0.001, Math.max(0, jumpG * N)), i = Math.floor(t), d = pagesEl.children[i];
+    if (!d) return;
+    window.scrollTo(window.scrollX, Math.max(0, d.getBoundingClientRect().top + window.scrollY + (t - i) * d.offsetHeight - headB()));
+  });
+}
+thumb.addEventListener("touchstart", e => {
+  e.preventDefault();
+  dragN = { y: e.touches[0].clientY, top: parseFloat(thumb.style.top) || 0 };
+  thumb.classList.add("on", "drag");
+  showPageInd(lastPg || 1);
+}, { passive: false });
+thumb.addEventListener("touchmove", e => {
+  if (!dragN) return;
+  e.preventDefault();
+  const b = trackBox();
+  const top = Math.min(b.top + b.h - THH, Math.max(b.top, dragN.top + (e.touches[0].clientY - dragN.y) * zs()));
+  thumb.style.top = top + "px";
+  jumpTo((top - b.top) / (b.h - THH));
+}, { passive: false });
+function endDrag() {
+  if (!dragN) return;
+  dragN = null;
+  thumb.classList.remove("drag");
+  showThumb(); showPageInd(lastPg || 1);
+  scheduleQuality();
+}
+thumb.addEventListener("touchend", endDrag);
+thumb.addEventListener("touchcancel", endDrag);
 
 /* ---------- Kitapta arama ---------- */
 const SR = { q: "", matches: [], byPage: {}, k: -1, tok: 0 };
