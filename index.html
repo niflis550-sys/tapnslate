@@ -62,6 +62,16 @@ header span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-spac
 #sthumb::before{content:"";position:absolute;right:5px;top:0;bottom:0;width:8px;border-radius:4px;background:rgba(110,100,90,.8);transition:width .15s}
 #sthumb.on{opacity:1;pointer-events:auto}
 #sthumb.drag::before{width:14px;background:var(--accent)}
+#abar{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#abar[hidden]{display:none}
+.tb{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font:600 13px system-ui,sans-serif;cursor:pointer}
+.tb.act{background:var(--accent);border-color:var(--accent);color:#fff}
+#sws{display:flex;gap:6px;align-items:center}
+.sw{width:24px;height:24px;border-radius:50%;border:1px solid var(--line);padding:0;cursor:pointer}
+.sw.sel{outline:2px solid var(--fg);outline-offset:1px}
+#ahint{flex-basis:100%;font-size:12px;color:var(--muted)}
+.ann{position:absolute;left:0;top:0;pointer-events:none}
+html.tp #pages{touch-action:pinch-zoom}
 #lockb{pointer-events:auto;width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:22px;line-height:1;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer}
 html.hlock #lockb{background:var(--accent);border-color:var(--accent)}
 html.hlock #pages{touch-action:pan-y pinch-zoom}
@@ -81,10 +91,16 @@ html.hlock #pages{touch-action:pan-y pinch-zoom}
   <label class="btn" for="file">PDF aç</label>
   <input id="file" type="file" accept="application/pdf">
   <span id="name">Henüz dosya yok</span>
+  <button class="ico" id="atb" aria-label="Çizim araçları" hidden>✎</button>
   <button class="ico" id="srch" aria-label="Ara" hidden>🔍</button>
   <button class="ico" id="home" aria-label="Kütüphane" hidden>📚</button>
   <button class="ico" id="gear" aria-label="Ayarlar">⚙</button>
   <div id="sbar" hidden><input id="sq" type="search" enterkeyhint="search" autocomplete="off" placeholder="Kitapta ara…"><span id="scount"></span><button class="ico" id="sprev" aria-label="Önceki">↑</button><button class="ico" id="snext" aria-label="Sonraki">↓</button><button class="ico" id="sclose" aria-label="Aramayı kapat">✕</button></div>
+  <div id="abar" hidden>
+    <button class="tb" data-t="h">Vurgu</button><button class="tb" data-t="u">Alt çizgi</button><button class="tb" data-t="p">Kalem</button><button class="tb" data-t="e">Silgi</button>
+    <span id="sws"></span><button class="tb" id="aundo">Geri al</button>
+    <span id="ahint"></span>
+  </div>
 </header>
 <div id="empty">
   <h1>Dokun &amp; Çevir</h1>
@@ -172,8 +188,8 @@ function initWorker() {
 let DBP = null;
 try {
   DBP = new Promise((res, rej) => {
-    const q = indexedDB.open("dokun-cevir", 1);
-    q.onupgradeneeded = () => { q.result.createObjectStore("books", { keyPath: "id" }); q.result.createObjectStore("files", { keyPath: "id" }); };
+    const q = indexedDB.open("dokun-cevir", 2);
+    q.onupgradeneeded = () => { const d = q.result; ["books", "files", "notes"].forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: "id" }); }); };
     q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
   });
   DBP.catch(() => {});
@@ -222,11 +238,13 @@ async function openBook(blob, meta) {
   meta.pages = pdf.numPages;
   meta.t = Date.now();
   cur = meta;
-  $("#empty").hidden = true; $("#home").hidden = false; $("#srch").hidden = false; closeSearch();
+  $("#empty").hidden = true; $("#home").hidden = false; $("#srch").hidden = false; $("#atb").hidden = false; closeSearch();
   $("#name").textContent = meta.name;
   closeSheet();
   if (!history.state || !history.state.book) history.pushState({ book: 1 }, "");
   window.scrollTo(0, 0);
+  ANN = {}; UNDO = [];
+  try { const rec = await idb("notes", "readonly", o => o.get(meta.id)); if (rec && rec.ann) ANN = rec.ann; } catch (e) {}
   await build();
   const d = pagesEl.children[Math.min(meta.page || 1, pdf.numPages) - 1];
   if (d && ((meta.page || 1) > 1 || (meta.off || 0) > 0.02)) {
@@ -244,7 +262,7 @@ function goHome() {
   ready = false; cur = null; pdf = null;
   if (io) io.disconnect();
   pagesEl.textContent = ""; closeSheet();
-  $("#name").textContent = "Kütüphane"; $("#home").hidden = true; $("#srch").hidden = true; closeSearch(); $("#empty").hidden = false;
+  $("#name").textContent = "Kütüphane"; $("#home").hidden = true; $("#srch").hidden = true; $("#atb").hidden = true; closeAbar(); closeSearch(); $("#empty").hidden = false;
   window.scrollTo(0, 0);
   renderLib();
   pinAll();
@@ -276,7 +294,7 @@ async function renderLib() {
       ev.stopPropagation();
       if (!armed) { del.textContent = "Emin misin?"; armed = setTimeout(() => { armed = 0; del.textContent = "Sil"; }, 3000); return; }
       clearTimeout(armed);
-      try { await idb("books", "readwrite", o => o.delete(b.id)); await idb("files", "readwrite", o => o.delete(b.id)); } catch (e) {}
+      try { await idb("books", "readwrite", o => o.delete(b.id)); await idb("files", "readwrite", o => o.delete(b.id)); await idb("notes", "readwrite", o => o.delete(b.id)); } catch (e) {}
       renderLib();
     };
     el.append(info, del);
@@ -346,6 +364,7 @@ async function render(div) {
       div._p = p; div._vp = vp;
       div.style.height = vp.height + "px";
       await drawCanvas(div, p, vp);
+      drawAnn(div);
       const hl = document.createElement("div");
       hl.className = "hl"; div.appendChild(hl); div._hl = hl;
       buildWords(div, await p.getTextContent(), vp);
@@ -538,6 +557,8 @@ $("#x").addEventListener("click", closeSheet);
 
 pagesEl.addEventListener("click", e => {
   if (Date.now() - suppress < 600) return;
+  if (TOOL === "e") { eraseAt(e.clientX, e.clientY); return; }
+  if (TOOL !== "none") return;
   const div = pageAt(e.clientX, e.clientY), i = hit(div, e.clientX, e.clientY, 10 / zs());
   if (i == null) {
     const lk = div && linkAt(div, e.clientX, e.clientY);
@@ -589,6 +610,7 @@ let lp = null;
 const cancelLP = () => { if (lp) clearTimeout(lp.timer); lp = null; hideLoupe(); };
 pagesEl.addEventListener("contextmenu", e => e.preventDefault());
 pagesEl.addEventListener("touchstart", e => {
+  if (TOOL === "p") { if (e.touches.length === 1) penStart(e.touches[0]); else penCancel(); return; }
   if (e.touches.length !== 1) { cancelLP(); return; }
   const t = e.touches[0], div = pageAt(t.clientX, t.clientY);
   if (!div || !div._words) return;
@@ -601,6 +623,7 @@ pagesEl.addEventListener("touchstart", e => {
   }, 380);
 }, { passive: true });
 pagesEl.addEventListener("touchmove", e => {
+  if (PEN) { if (e.touches.length === 1) { e.preventDefault(); penMove(e.touches[0]); } else penCancel(); return; }
   if (!lp) return;
   const t = e.touches[0];
   if (!lp.active) { if (Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) cancelLP(); return; }
@@ -612,19 +635,23 @@ pagesEl.addEventListener("touchmove", e => {
   if (t.clientY > vb - 70 / z) window.scrollBy(0, 14 / z); else if (t.clientY < vt + 110 / z) window.scrollBy(0, -14 / z);
 }, { passive: false });
 pagesEl.addEventListener("touchend", e => {
+  if (PEN) { e.preventDefault(); penEnd(); return; }
   if (!lp) return;
   clearTimeout(lp.timer); hideLoupe();
   if (lp.active) {
     e.preventDefault(); suppress = Date.now();
     const a = lp.anchor, b = lp.cur, i = Math.min(a, b), j = Math.max(a, b);
     paint(lp.div, a, b);
-    const txt = lp.div._words.slice(i, j + 1).map(w => w.t).join(" ");
-    translate(i === j ? (txt.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || txt) : txt, ctxOf(lp.div, i, j));
-    reveal(lp.div, j);
+    if (TOOL === "h" || TOOL === "u") { textAnn(lp.div, i, j); clearPaint(); }
+    else {
+      const txt = lp.div._words.slice(i, j + 1).map(w => w.t).join(" ");
+      translate(i === j ? (txt.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || txt) : txt, ctxOf(lp.div, i, j));
+      reveal(lp.div, j);
+    }
   }
   lp = null;
 }, { passive: false });
-pagesEl.addEventListener("touchcancel", cancelLP);
+pagesEl.addEventListener("touchcancel", () => { penCancel(); cancelLP(); });
 
 /* ---------- Sağda hızlı kaydırma tutacağı + sayfa numarası kutusu ---------- */
 const navw = $("#navw"), thumb = $("#sthumb"), pind = $("#pind");
@@ -637,7 +664,7 @@ function trackBox() {
 function showThumb() {
   thumb.classList.add("on");
   clearTimeout(thT);
-  thT = setTimeout(() => { if (!dragN) thumb.classList.remove("on"); }, 1600);
+  thT = setTimeout(() => { if (!dragN && TOOL !== "p") thumb.classList.remove("on"); }, 1600);
 }
 function showPageInd(n) {
   if (!pdf) return;
@@ -698,6 +725,140 @@ function endDrag() {
 }
 thumb.addEventListener("touchend", endDrag);
 thumb.addEventListener("touchcancel", endDrag);
+
+/* ---------- Çizim araçları: vurgu, alt çizgi, kalem, silgi ---------- */
+const SVGNS = "http://www.w3.org/2000/svg";
+const COLORS = ["#ffd400", "#5ec26a", "#ff6fa8", "#4aa3ff", "#e5322d", "#222222"];
+let ANN = {}, UNDO = [], TOOL = "none", COLOR = COLORS[0], PEN = null, annT = 0;
+const PENW = 2.5;
+const mk = (n, a) => { const e = document.createElementNS(SVGNS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+function annEl(it, W, H) {
+  if (it.t === "p") {
+    return mk("path", { d: it.pts.map((q, i) => (i ? "L" : "M") + (q[0] * W).toFixed(1) + " " + (q[1] * H).toFixed(1)).join(" "), fill: "none", stroke: it.c, "stroke-width": (it.w * W).toFixed(2), "stroke-linecap": "round", "stroke-linejoin": "round" });
+  }
+  const g = mk("g", {});
+  it.r.forEach(q => {
+    if (it.t === "h") {
+      const e = mk("rect", { x: q[0] * W, y: q[1] * H, width: (q[2] - q[0]) * W, height: (q[3] - q[1]) * H, fill: it.c, "fill-opacity": ".5", rx: 2 });
+      e.style.mixBlendMode = "multiply"; g.appendChild(e);
+    } else g.appendChild(mk("line", { x1: q[0] * W, x2: q[2] * W, y1: q[3] * H - 0.5, y2: q[3] * H - 0.5, stroke: it.c, "stroke-width": 2, "stroke-linecap": "round" }));
+  });
+  return g;
+}
+function drawAnn(div) {
+  if (!div._vp) return;
+  const W = div._vp.width, H = div._vp.height;
+  let svg = div._as;
+  if (!svg) {
+    svg = div._as = mk("svg", { class: "ann" });
+    const cv = div.querySelector("canvas");
+    div.insertBefore(svg, cv ? cv.nextSibling : null);
+  }
+  svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+  svg.textContent = "";
+  (ANN[div._n] || []).forEach(it => svg.appendChild(annEl(it, W, H)));
+}
+function saveAnn() {
+  const id = cur && cur.id, data = ANN;
+  clearTimeout(annT);
+  annT = setTimeout(() => { if (id) idb("notes", "readwrite", o => o.put({ id, ann: data })).catch(() => {}); }, 400);
+}
+function addAnn(div, it, noUndo) {
+  (ANN[div._n] = ANN[div._n] || []).push(it);
+  if (!noUndo) UNDO.push({ op: "add", n: div._n, it });
+  drawAnn(div); saveAnn();
+}
+function delAnn(n, it, noUndo) {
+  const l = ANN[n] || [], i = l.indexOf(it);
+  if (i < 0) return;
+  l.splice(i, 1);
+  if (!noUndo) UNDO.push({ op: "del", n, it });
+  const d = pagesEl.children[n - 1];
+  if (d) drawAnn(d);
+  saveAnn();
+}
+function undo() {
+  const a = UNDO.pop();
+  if (!a) return;
+  if (a.op === "add") delAnn(a.n, a.it, true);
+  else { (ANN[a.n] = ANN[a.n] || []).push(a.it); const d = pagesEl.children[a.n - 1]; if (d) drawAnn(d); saveAnn(); }
+}
+function textAnn(div, i, j) {
+  const W = div._vp.width, H = div._vp.height;
+  const r = lineRects(div, Math.min(i, j), Math.max(i, j)).map(c => [c.l / W, c.tp / H, c.r / W, (c.tp + c.h) / H]);
+  if (r.length) addAnn(div, { t: TOOL, c: COLOR, r });
+}
+// kalem
+function penPt(t, div) { const r = div.getBoundingClientRect(); return [(t.clientX - r.left) / div._vp.width, (t.clientY - r.top) / div._vp.height]; }
+function penUpd() {
+  const { el, pts, div } = PEN, W = div._vp.width, H = div._vp.height;
+  el.setAttribute("d", pts.map((q, i) => (i ? "L" : "M") + (q[0] * W).toFixed(1) + " " + (q[1] * H).toFixed(1)).join(" "));
+}
+function penStart(t) {
+  const div = pageAt(t.clientX, t.clientY);
+  if (!div || !div._vp) return;
+  if (!div._as) drawAnn(div);
+  const el = mk("path", { fill: "none", stroke: COLOR, "stroke-width": PENW, "stroke-linecap": "round", "stroke-linejoin": "round" });
+  div._as.appendChild(el);
+  PEN = { div, el, pts: [penPt(t, div)] };
+  penUpd();
+}
+function penMove(t) {
+  const P = PEN, q = penPt(t, P.div), l = P.pts[P.pts.length - 1];
+  if (Math.hypot((q[0] - l[0]) * P.div._vp.width, (q[1] - l[1]) * P.div._vp.height) < 2) return;
+  P.pts.push(q); penUpd();
+}
+function penCancel() { if (PEN) { PEN.el.remove(); PEN = null; } }
+function penEnd() {
+  const P = PEN; PEN = null;
+  P.el.remove();
+  if (P.pts.length < 2) P.pts.push(P.pts[0].slice());
+  addAnn(P.div, { t: "p", c: COLOR, w: PENW / P.div._vp.width, pts: P.pts });
+}
+// silgi
+function distSeg(px, py, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+}
+function eraseAt(x, y) {
+  const div = pageAt(x, y);
+  if (!div || !div._vp) return;
+  const W = div._vp.width, H = div._vp.height, r = div.getBoundingClientRect();
+  const px = x - r.left, py = y - r.top, tol = 14 / zs(), list = ANN[div._n] || [];
+  for (let k = list.length - 1; k >= 0; k--) {
+    const it = list[k];
+    let hit = false;
+    if (it.t === "p") {
+      const P = it.pts.map(q => [q[0] * W, q[1] * H]);
+      for (let m = 1; m < P.length && !hit; m++) hit = distSeg(px, py, P[m - 1], P[m]) <= tol + it.w * W / 2;
+    } else hit = it.r.some(q => px >= q[0] * W - tol / 2 && px <= q[2] * W + tol / 2 && py >= q[1] * H - tol / 2 && py <= q[3] * H + tol / 2);
+    if (hit) { delAnn(div._n, it); return; }
+  }
+}
+// araç çubuğu
+const HINTS = { h: "Kelimeyi basılı tutup sürükle", u: "Kelimeyi basılı tutup sürükle", p: "Parmağınla çiz. Sayfa değiştirmek için sağdaki tutacı kullan", e: "Silmek için çizime dokun", none: "" };
+function setTool(t) {
+  TOOL = TOOL === t ? "none" : t;
+  if ((TOOL === "p" || TOOL === "u") && COLOR === COLORS[0]) { COLOR = COLORS[4]; markSw(); }
+  document.querySelectorAll("#abar .tb[data-t]").forEach(b => b.classList.toggle("act", b.dataset.t === TOOL));
+  document.documentElement.classList.toggle("tp", TOOL === "p");
+  $("#ahint").textContent = HINTS[TOOL];
+  penCancel(); closeSheet();
+  if (TOOL === "p") { thumb.classList.add("on"); updateNav(); } else showThumb();
+}
+function closeAbar() { $("#abar").hidden = true; if (TOOL !== "none") setTool(TOOL); }
+function markSw() { document.querySelectorAll("#sws .sw").forEach(b => b.classList.toggle("sel", b.dataset.c === COLOR)); }
+COLORS.forEach(c => {
+  const b = document.createElement("button");
+  b.className = "sw"; b.style.background = c; b.dataset.c = c; b.setAttribute("aria-label", "Renk");
+  b.onclick = () => { COLOR = c; markSw(); };
+  $("#sws").appendChild(b);
+});
+markSw();
+document.querySelectorAll("#abar .tb[data-t]").forEach(b => { b.onclick = () => setTool(b.dataset.t); });
+$("#aundo").onclick = undo;
+$("#atb").onclick = () => { const b = $("#abar"); if (b.hidden) b.hidden = false; else closeAbar(); };
 
 /* ---------- Kitapta arama ---------- */
 const SR = { q: "", matches: [], byPage: {}, k: -1, tok: 0 };
